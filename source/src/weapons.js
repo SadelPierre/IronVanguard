@@ -224,20 +224,9 @@ async function buildModel(id, att) {
       break;
     }
     case 'lmg': {
-      add(g, rb(0.07, 0.08, 0.34, M.metal, 0, 0.03, -0.05));
-      add(g, rb(0.075, 0.03, 0.25, M.metal, 0, 0.085, -0.03, 0.008));
-      add(g, rb(0.07, 0.06, 0.2, M.polymer, 0, 0.03, -0.3, 0.01));
-      add(g, cy(0.013, 0.4, M.metal, 0, 0.03, -0.55));
-      add(g, cy(0.02, 0.07, M.metal, 0, 0.03, -0.77));
-      add(g, bx(0.012, 0.1, 0.02, M.metal, 0.012, -0.02, -0.6)); add(g, bx(0.012, 0.1, 0.02, M.metal, -0.012, -0.02, -0.6));
-      add(g, bx(0.02, 0.04, 0.02, M.metal, 0, 0.11, -0.62)); add(g, bx(0.005, 0.015, 0.005, M.metal, 0, 0.13, -0.62));
-      add(g, bx(0.03, 0.035, 0.03, M.metal, 0, 0.12, 0.08)); add(g, bx(0.008, 0.012, 0.005, M.metal, 0, 0.141, 0.08));
-      add(g, cy(0.04, 0.03, M.metal, 0, 0.11, -0.1)); // carry handle hint
-      add(g, rb(0.05, 0.09, 0.22, M.polymer, 0, 0.0, 0.25));
-      const grip = add(g, rb(0.032, 0.11, 0.045, M.polymer, 0, -0.06, 0.08, 0.008)); grip.rotation.x = -0.3;
-      P.mag = new THREE.Group(); P.mag.add(rb(0.09, 0.12, 0.13, M.tan, -0.03, -0.07, 0, 0.015)); P.mag.position.set(0, 0, -0.09); g.add(P.mag);
-      P.railY = 0.1; P.railZ = -0.05; muzzle.position.set(0, 0.03, -0.81); eject.position.set(0.04, 0.04, -0.05);
-      leftHand.set(0, -0.03, -0.3); rightHand.set(0, -0.06, 0.085);
+      const R = await gunModel('vm_lmg'); g.add(R.root); P.mag = R.mag || new THREE.Object3D();
+      P.sightY = 0.102; P.railY = 0.087; P.railZ = -0.02; muzzle.position.set(0, 0.035, -0.636); eject.position.set(0.04, 0.05, 0.0);
+      leftHand.set(0, -0.03, -0.21); rightHand.set(0, -0.075, 0.07);
       break;
     }
     case 'sniper': {

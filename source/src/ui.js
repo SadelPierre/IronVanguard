@@ -266,7 +266,7 @@ export class UI {
       ${sec('CAST', ['Sgt. "Ghost" Reyes', 'Sgt. Okafor', 'Cpl. Voss', 'Lt. Hayes', 'Col. Kessler', 'Gen. Viktor Rask', 'Overlord'])}
       ${sec('ENGINE', ['three.js (MIT)'])}
       ${sec('ART', ['Poly Haven: textures, skies and models (CC0)', 'Mixamo: SWAT operator, soldier and animations', 'three.js examples: soldier model, water'])}
-      ${sec('MODELS (CC BY 4.0, via Sketchfab)', ['Rifleman: "Character (Type Tactical Man 1)" by LokitoBlu', 'M4A1: "AR-15 M4 M16 HK416 Rifle Project" by Socksthecat', 'AK-47: "AK-47 Classic Assault Rifle Kalashnikov" by Márcio Costa', 'MP5: "Low-Poly H&K MP5/10" by Kaan', 'M870: "Remington 870 Police Magnum 12 Gauge Shotgun" by 8sianDude', 'D50: "Desert Eagle" by ELIZION'])}
+      ${sec('MODELS (CC BY 4.0, via Sketchfab)', ['Rifleman: "Character (Type Tactical Man 1)" by LokitoBlu', 'M4A1: "AR-15 M4 M16 HK416 Rifle Project" by Socksthecat', 'AK-47: "AK-47 Classic Assault Rifle Kalashnikov" by Márcio Costa', 'MP5: "Low-Poly H&K MP5/10" by Kaan', 'M870: "Remington 870 Police Magnum 12 Gauge Shotgun" by 8sianDude', 'D50: "Desert Eagle" by ELIZION', 'M249: "Low-Poly M249 SAW" by TastyTony'])}
       ${sec('SOUND', ['The Free Firearm Sound Library, Still North Media (CC0)', 'Kokoro neural voices (Apache-2.0)', 'Everything else synthesized in the browser'])}
       ${sec('', ['Thank you for playing.'])}
     </div><button class="back">‹ MAIN MENU</button></div>`);
