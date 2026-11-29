@@ -1,6 +1,9 @@
 // First-person player: movement, camera, health, weapons, grenades
 import * as THREE from 'three';
-import { computeStats, buildViewmodel } from './weapons.js';
+import { computeStats, buildViewmodel, VM_CLIP } from './weapons.js';
+import { FPArms } from './fparms.js';
+import { dyeMaterial, camoFor } from './enemies.js';
+import { loadModel } from './assets.js';
 import { audio } from './audio.js';
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -33,6 +36,13 @@ export class Player {
     this.perks = perks;
     this.maxHealth = perks.includes('jugg') ? 140 : 100; this.health = this.maxHealth;
     this.speedMul = perks.includes('lightweight') ? 1.12 : 1;
+    if (this.fpArms === undefined) {
+      this.fpArms = null;
+      try { this.fpArms = new FPArms(await loadModel('swat')); this.vm.add(this.fpArms.root);
+        this.fpArms.root.position.set(0, -1.45, 0.25); this.fpArms.root.rotation.y = Math.PI; this.fpArms.side.Right.trigger = true;
+      } catch (e) { console.warn('fp arms', e); }
+    }
+    for (const w of this.weapons || []) this.vm.remove(w.model.group);
     this.weapons = [];
     for (const slot of ['primary', 'secondary']) {
       const id = L[slot], att = L.att?.[id] || {};
@@ -376,9 +386,10 @@ export class Player {
     this.sway.x = Math.max(-0.06, Math.min(0.06, this.sway.x)); this.sway.y = Math.max(-0.06, Math.min(0.06, this.sway.y));
     this.kick = damp(this.kick, 0, 14, dt); this.kickRot = damp(this.kickRot, 0, 12, dt);
     const a = this.ads, ia = 1 - a;
-    const hip = P.pistol ? V(0.16, -0.17, -0.38) : V(0.17, -0.19, -0.42);
-    const adsP = V(0, -P.sightY, P.pistol ? -0.34 : -0.3);
+    const hip = P.pistol ? V(0.15, -0.17, -0.46) : V(0.17, -0.19, -0.42);
+    const adsP = V(0, -P.sightY, P.pistol ? -0.46 : -0.3);
     const pos = hip.lerp(adsP, a * a * (3 - 2 * a));
+    VM_CLIP.constant = a < 0.3 ? 10 : -0.2 * (a - 0.3) / 0.7;
     const bob = this.onGround ? this.moveAmount : 0;
     const t = this.bobT;
     pos.x += Math.cos(t) * 0.012 * bob * (ia * 0.9 + 0.1) - this.sway.x * (ia + 0.15);
@@ -434,6 +445,7 @@ export class Player {
     // scope overlay: hide model
     const scoped = st.scope && this.ads > 0.92;
     g.visible = !scoped;
+    this.poseArms(P, g);
     if (P.laser) P.laser.visible = this.ads < 0.5;
     this.G.hud.setScope(scoped, this.holdBreath);
     // breathing sway while scoped
@@ -486,6 +498,22 @@ export class Player {
         if (h) { this.G.effects.impact(h.point, h.normal, h.mat); audio.play('hit_' + (h.mat === 'metal' ? 'metal' : h.mat === 'wood' ? 'wood' : 'concrete'), { vol: 0.6 }); }
       }
     }, 170);
+  }
+
+  // first-person arms: shoulders stay put in view space, hands follow the gun's grip and handguard
+  poseArms(P, g) {
+    const A = this.fpArms; if (!A || !P.hands) { if (P.arms) P.arms.visible = !!P.hands && !A; return; }
+    const scheme = camoFor(this.G.level?.tint ?? 'woodland'); // sleeves match the squad's camouflage
+    if (A.scheme !== scheme) { A.scheme = scheme; A.setMaterials(m => dyeMaterial(m, scheme, VM_CLIP)); }
+    if (P.arms) P.arms.visible = false;
+    A.root.visible = g.visible; if (!g.visible) return;
+    const H = P.hands, vm = this.vm;
+    vm.updateMatrixWorld(true); g.updateMatrixWorld(true);
+    const W = v => v.clone().applyMatrix4(g.matrixWorld), D = v => v.clone().transformDirection(g.matrixWorld);
+    const sh = (x, y, z) => vm.localToWorld(new THREE.Vector3(x, y, z));
+    const lG = H.lOn ? H.lG.clone().add(new THREE.Vector3(0, 0, H.lOn.position.z - (P.pumpHome ? P.pumpHome.z : 0))) : H.lG;
+    A.solve('Right', sh(0.22, -0.3, 0.12), W(H.rG), D(H.rF), D(H.rN), D(new THREE.Vector3(1, -1.2, 0.3)), H.rCurl, H.rThumb);
+    A.solve('Left', P.pistol ? sh(-0.14, -0.3, 0.0) : sh(-0.16, -0.3, -0.02), W(lG), D(H.lF), D(H.lN), D(new THREE.Vector3(-0.6, -1, 0.1)), H.lCurl, H.lThumb);
   }
 
   buildKnife() {

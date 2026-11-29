@@ -166,6 +166,24 @@ function buildArms(M, rightHand, leftHand) {
   return g;
 }
 
+// While aiming down sights the stock sits under the shooter's cheek: clip the viewmodel just in front of the eye
+// so it doesn't fill the bottom of the screen (player.js drives the plane with the ADS amount).
+export const VM_CLIP = new THREE.Plane(new THREE.Vector3(0, 0, -1), 10);
+
+// Load a prepared gun model (body + optional 'mag', 'slide', 'pump' parts). The magazine is re-pivoted
+// at its top so extended mags grow downward and reloads drop it out of the magwell.
+async function gunModel(name) {
+  const gl = await loadModel(name); const root = gl.scene.clone(true);
+  root.traverse(o => { if (o.isMesh) { o.material = o.material.clone(); o.material.envMapIntensity = 1.15; } });
+  root.updateMatrixWorld(true);
+  let mag = root.getObjectByName('mag') || null;
+  if (mag) {
+    const bb = new THREE.Box3().setFromObject(mag); const piv = new THREE.Vector3((bb.min.x + bb.max.x) / 2, bb.max.y, (bb.min.z + bb.max.z) / 2);
+    const holder = new THREE.Group(); holder.name = 'magPivot'; holder.position.copy(piv); mag.parent.add(holder); holder.add(mag); mag.position.sub(piv); mag = holder;
+  }
+  return { root, mag, slide: root.getObjectByName('slide') || null, pump: root.getObjectByName('pump') || null };
+}
+
 // returns { group, muzzle, eject, mag, slide, sightY, railY, railZ, leftHand }
 async function buildModel(id, att) {
   const w = WEAPONS[id]; const M = await gunMaterials();
@@ -173,90 +191,36 @@ async function buildModel(id, att) {
   const muzzle = new THREE.Object3D(), eject = new THREE.Object3D(); g.add(muzzle, eject);
   let leftHand = new THREE.Vector3(0, -0.035, -0.3), rightHand = new THREE.Vector3(0, -0.07, 0.07);
   switch (w.model) {
+    // ---- scanned/modelled guns from Sketchfab (see tools/guns): origin at the trigger, bore at y 0.035, barrel along -Z ----
     case 'm4': {
-      // upper receiver + forward assist, ejection port and brass deflector
-      add(g, prof([[0.085, 0.014], [0.085, 0.062], [0.072, 0.07], [-0.17, 0.07], [-0.175, 0.062], [-0.175, 0.014]], 0.05, M.metal));
-      const fa = add(g, cy(0.008, 0.035, M.metal, 0.031, 0.05, 0.055, 12)); fa.rotation.y = 0.25;
-      add(g, bx(0.002, 0.016, 0.06, M.slot, 0.0255, 0.042, -0.035));
-      add(g, bx(0.012, 0.022, 0.016, M.metal, 0.03, 0.05, 0.012));
-      add(g, bx(0.04, 0.008, 0.014, M.metal, 0, 0.069, 0.084)); // charging handle
-      // lower receiver with magwell
-      add(g, prof([[0.09, 0.014], [0.09, -0.012], [0.06, -0.03], [-0.04, -0.03], [-0.05, -0.08], [-0.128, -0.08], [-0.134, -0.016], [-0.172, -0.012], [-0.172, 0.014]], 0.046, M.metal));
-      // trigger guard + trigger
-      add(g, bx(0.012, 0.005, 0.075, M.metal, 0, -0.066, 0.005)); add(g, bx(0.012, 0.036, 0.006, M.metal, 0, -0.048, -0.032));
-      const trg = add(g, bx(0.006, 0.026, 0.006, M.metalWorn, 0, -0.045, 0.004)); trg.rotation.x = 0.25;
-      // pistol grip
-      add(g, prof([[0.04, -0.028], [0.078, -0.028], [0.118, -0.132], [0.108, -0.148], [0.078, -0.148], [0.06, -0.11], [0.05, -0.07], [0.038, -0.05]], 0.032, M.polymer));
-      // buffer tube + collapsible stock + butt pad
-      add(g, cy(0.0165, 0.2, M.metal, 0, 0.043, 0.18, 18));
-      add(g, prof([[0.17, 0.064], [0.335, 0.064], [0.35, 0.05], [0.35, -0.058], [0.335, -0.066], [0.3, -0.048], [0.225, -0.008], [0.17, 0.016]], 0.042, M.polymer));
-      add(g, bx(0.044, 0.118, 0.012, M.slot, 0, 0.0, 0.355));
-      // octagonal free-float handguard with M-LOK slots
-      const hg = add(g, cy(0.0275, 0.33, M.polymer, 0, 0.037, -0.34, 8, 0.026)); hg.rotation.z = Math.PI / 8;
-      const sl = [];
-      for (const sx of [-1, 1]) for (let k = 0; k < 4; k++) sl.push([0.002, 0.012, 0.05, sx * 0.026, 0.037, -0.235 - k * 0.07]);
-      for (let k = 0; k < 4; k++) sl.push([0.012, 0.002, 0.05, 0, 0.0105, -0.235 - k * 0.07]);
-      add(g, boxes(sl, M.slot));
-      // full-length picatinny rail with teeth
-      add(g, bx(0.022, 0.008, 0.58, M.metal, 0, 0.071, -0.215));
-      const teeth = []; for (let i = 0; i < 44; i++) teeth.push([0.024, 0.005, 0.0055, 0, 0.0775, 0.07 - i * 0.0128]);
-      add(g, boxes(teeth, M.metal));
-      // gas block, A2 front sight, barrel, birdcage flash hider
-      add(g, prof([[-0.515, 0.024], [-0.515, 0.068], [-0.523, 0.11], [-0.533, 0.11], [-0.545, 0.068], [-0.545, 0.024]], 0.018, M.metal));
-      add(g, cy(0.011, 0.22, M.barrel, 0, 0.035, -0.62, 16));
-      add(g, cy(0.0125, 0.055, M.barrel, 0, 0.035, -0.755, 16));
-      add(g, boxes([[0.0254, 0.003, 0.025, 0, 0.035, -0.765], [0.003, 0.0254, 0.025, 0, 0.035, -0.765]], M.slot));
-      P.mag = curvedMag(M.metal, 0.17, 0.023, 0.06, 0.32); P.mag.position.set(0, -0.06, -0.09); g.add(P.mag);
-      if (att.optic === 'iron') { add(g, prof([[0.075, 0.08], [0.04, 0.08], [0.045, 0.108], [0.07, 0.108]], 0.026, M.metal)); add(g, bx(0.006, 0.012, 0.006, M.metal, 0, 0.115, 0.06)); }
-      P.railY = 0.076; P.railZ = -0.02; muzzle.position.set(0, 0.035, -0.79); eject.position.set(0.03, 0.045, -0.035);
-      leftHand.set(0, -0.022, -0.33);
+      const R = await gunModel('vm_m4'); g.add(R.root); P.mag = R.mag || new THREE.Object3D();
+      if (att.optic === 'iron') { // flip-up back-up iron sights on the rails
+        add(g, bx(0.02, 0.008, 0.024, M.metal, 0, 0.066, 0.03)); add(g, bx(0.004, 0.024, 0.012, M.metal, 0.007, 0.08, 0.03)); add(g, bx(0.004, 0.024, 0.012, M.metal, -0.007, 0.08, 0.03));
+        const ap = new THREE.Mesh(new THREE.TorusGeometry(0.0034, 0.0013, 6, 18), M.metal); ap.position.set(0, 0.09, 0.03); g.add(ap);
+        add(g, bx(0.018, 0.008, 0.018, M.metal, 0, 0.072, -0.38)); add(g, bx(0.0025, 0.0145, 0.0025, M.metal, 0, 0.0833, -0.38));
+        add(g, bx(0.003, 0.02, 0.006, M.metal, 0.0075, 0.084, -0.38)); add(g, bx(0.003, 0.02, 0.006, M.metal, -0.0075, 0.084, -0.38));
+        P.sightY = 0.09;
+      } else P.sightY = 0.09;
+      P.railY = 0.068; P.railZ = -0.03; muzzle.position.set(0, 0.035, -0.533); eject.position.set(0.03, 0.05, 0.0);
+      leftHand.set(0, -0.012, -0.28); rightHand.set(0, -0.06, 0.035);
       break;
     }
     case 'ak': {
-      add(g, rb(0.05, 0.065, 0.3, M.metal, 0, 0.02, -0.04));
-      add(g, rb(0.046, 0.025, 0.28, M.metalWorn, 0, 0.06, -0.03, 0.01));
-      add(g, rb(0.055, 0.055, 0.22, M.wood, 0, 0.018, -0.33, 0.012));
-      add(g, rb(0.035, 0.03, 0.2, M.wood, 0, 0.065, -0.31, 0.01));
-      add(g, cy(0.011, 0.3, M.metal, 0, 0.022, -0.58));
-      add(g, cy(0.01, 0.25, M.metal, 0, 0.065, -0.42));
-      add(g, bx(0.018, 0.045, 0.018, M.metal, 0, 0.05, -0.68)); add(g, bx(0.004, 0.02, 0.004, M.metal, 0, 0.08, -0.68));
-      add(g, cy(0.015, 0.05, M.metal, 0, 0.022, -0.74));
-      add(g, bx(0.02, 0.02, 0.06, M.metal, 0, 0.075, -0.17)); add(g, bx(0.012, 0.008, 0.01, M.metal, 0, 0.087, -0.17));
-      const st = add(g, rb(0.042, 0.075, 0.26, M.wood, 0, -0.01, 0.24, 0.012)); st.rotation.x = 0.12;
-      const grip = add(g, rb(0.03, 0.1, 0.045, M.wood, 0, -0.06, 0.07, 0.008)); grip.rotation.x = -0.35;
-      add(g, bx(0.006, 0.006, 0.07, M.metal, 0, -0.03, 0.02));
-      P.mag = curvedMag(M.metalWorn, 0.2, 0.026, 0.07, 0.65, 8); P.mag.position.set(0, -0.012, -0.08); g.add(P.mag);
-      P.railY = 0.074; P.railZ = -0.05; muzzle.position.set(0, 0.022, -0.78); eject.position.set(0.03, 0.04, -0.02);
-      leftHand.set(0, -0.02, -0.33);
+      const R = await gunModel('vm_ak'); g.add(R.root); P.mag = R.mag || new THREE.Object3D();
+      P.sightY = 0.087; P.railY = 0.075; P.railZ = 0.0; muzzle.position.set(0, 0.035, -0.515); eject.position.set(0.03, 0.06, 0.0);
+      leftHand.set(0, -0.005, -0.25); rightHand.set(0, -0.05, 0.09);
       break;
     }
     case 'mp5': {
-      add(g, rb(0.045, 0.06, 0.32, M.metal, 0, 0.03, -0.1, 0.012));
-      add(g, rb(0.05, 0.05, 0.17, M.polymer, 0, 0.028, -0.32, 0.02));
-      add(g, cy(0.01, 0.08, M.metal, 0, 0.03, -0.44));
-      add(g, cy(0.014, 0.03, M.metal, 0, 0.03, -0.475));
-      add(g, cy(0.006, 0.08, M.metal, 0, 0.073, -0.38)); add(g, cy(0.012, 0.012, M.metal, 0, 0.083, -0.4));
-      add(g, bx(0.03, 0.03, 0.03, M.metal, 0, 0.075, 0.03)); add(g, bx(0.006, 0.012, 0.004, M.metal, 0, 0.096, 0.035));
-      add(g, bx(0.014, 0.012, 0.25, M.metal, 0.02, -0.0, 0.17)); add(g, bx(0.014, 0.012, 0.25, M.metal, -0.02, -0.0, 0.17));
-      add(g, rb(0.045, 0.07, 0.025, M.polymer, 0, -0.01, 0.3));
-      const grip = add(g, rb(0.03, 0.1, 0.045, M.polymer, 0, -0.06, 0.04, 0.008)); grip.rotation.x = -0.25;
-      P.mag = curvedMag(M.metal, 0.17, 0.02, 0.045, 0.45); P.mag.position.set(0, 0.0, -0.14); g.add(P.mag);
-      P.railY = 0.074; P.railZ = -0.08; muzzle.position.set(0, 0.03, -0.5); eject.position.set(0.03, 0.04, -0.1);
-      leftHand.set(0, -0.012, -0.32); rightHand.set(0, -0.055, 0.04);
+      const R = await gunModel('vm_mp5'); g.add(R.root); P.mag = R.mag || new THREE.Object3D();
+      P.sightY = 0.097; P.railY = 0.076; P.railZ = -0.09; muzzle.position.set(0, 0.035, -0.334); eject.position.set(0.03, 0.06, -0.08);
+      leftHand.set(0, -0.005, -0.22); rightHand.set(0, -0.06, 0.065);
       break;
     }
     case 'shotgun': {
-      add(g, rb(0.048, 0.06, 0.22, M.metal, 0, 0.025, -0.04));
-      add(g, cy(0.013, 0.55, M.metal, 0, 0.04, -0.42));
-      add(g, cy(0.012, 0.45, M.metal, 0, 0.006, -0.36));
-      P.pump = add(g, rb(0.05, 0.045, 0.17, M.wood, 0, 0.008, -0.32, 0.014));
-      add(g, bx(0.006, 0.01, 0.006, M.brass, 0, 0.06, -0.68));
-      const st = add(g, rb(0.042, 0.08, 0.3, M.wood, 0, -0.02, 0.24, 0.015)); st.rotation.x = 0.15;
-      const grip = add(g, rb(0.03, 0.09, 0.05, M.wood, 0, -0.04, 0.09, 0.01)); grip.rotation.x = -0.6;
-      add(g, bx(0.006, 0.006, 0.06, M.metal, 0, -0.02, 0.02));
-      P.mag = new THREE.Object3D(); g.add(P.mag);
-      P.railY = 0.056; P.railZ = -0.05; muzzle.position.set(0, 0.04, -0.7); eject.position.set(0.03, 0.03, -0.03);
-      leftHand.set(0, -0.02, -0.32); rightHand.set(0, -0.06, 0.09);
+      const R = await gunModel('vm_shotgun'); g.add(R.root); P.pump = R.pump || null; P.mag = new THREE.Object3D(); g.add(P.mag);
+      P.sightY = 0.065; P.railY = 0.06; P.railZ = -0.04; muzzle.position.set(0, 0.035, -0.612); eject.position.set(0.03, 0.05, -0.02);
+      leftHand.set(0, 0.0, -0.35); rightHand.set(0, -0.055, 0.075);
       break;
     }
     case 'lmg': {
@@ -308,15 +272,10 @@ async function buildModel(id, att) {
       break;
     }
     case 'magnum': {
-      P.slide = add(g, rb(0.032, 0.035, 0.27, M.metalWorn, 0, 0.045, -0.08, 0.006));
-      add(g, rb(0.03, 0.03, 0.22, M.metal, 0, 0.015, -0.06));
-      add(g, bx(0.006, 0.012, 0.006, M.metal, 0, 0.069, -0.2)); add(g, bx(0.02, 0.012, 0.006, M.metal, 0, 0.069, 0.04));
-      const grip = add(g, rb(0.033, 0.12, 0.055, M.polymer, 0, -0.05, 0.03, 0.01)); grip.rotation.x = -0.2;
-      add(g, bx(0.005, 0.005, 0.05, M.metal, 0, -0.012, -0.02));
-      P.mag = bx(0.02, 0.09, 0.03, M.metal, 0, -0.05, 0.03); g.add(P.mag); P.mag.visible = false;
-      muzzle.position.set(0, 0.045, -0.23); eject.position.set(0.02, 0.05, -0.05);
-      leftHand = new THREE.Vector3(-0.025, -0.06, 0.0); rightHand.set(0.0, -0.065, 0.04);
-      P.sightY = 0.077; P.railY = 0.063; P.railZ = -0.12; P.pistol = true;
+      const R = await gunModel('vm_magnum'); g.add(R.root); P.slide = R.slide || null; P.mag = R.mag || new THREE.Object3D();
+      muzzle.position.set(0, 0.035, -0.152); eject.position.set(0.02, 0.05, -0.02);
+      leftHand = new THREE.Vector3(-0.025, -0.055, 0.03); rightHand.set(0.0, -0.045, 0.05);
+      P.sightY = 0.059; P.railY = 0.053; P.railZ = -0.05; P.pistol = true;
       break;
     }
   }
@@ -358,30 +317,41 @@ async function buildModel(id, att) {
     beam.rotation.x = Math.PI / 2; beam.position.set(0, P.pistol ? -0.005 : -0.02, lz - 15); g.add(beam); P.laser = beam;
   }
   if (att.mag === 'ext' && P.mag && w.model !== 'lmg' && w.model !== 'shotgun') P.mag.scale.y = 1.35;
-  P.arms = buildArms(M, rightHand, leftHand);
+  // hand placement for the IK arms (fparms.js): grip points, finger direction and palm normal in gun space
+  const V3 = (x, y, z) => new THREE.Vector3(x, y, z);
+  P.hands = P.pistol ? {
+    rG: rightHand.clone().add(V3(0.016, 0, 0)), rF: V3(0, -0.3, -1), rN: V3(-1, 0, 0), rCurl: 1.05, rThumb: 0.4,
+    lG: rightHand.clone().add(V3(-0.022, -0.012, 0.005)), lF: V3(0.35, -0.35, -1), lN: V3(1, 0.25, 0), lCurl: 0.75, lThumb: 0.2,
+  } : {
+    rG: rightHand.clone().add(V3(0.018, 0, 0.005)), rF: V3(0, -0.25, -1), rN: V3(-1, 0, 0), rCurl: 1.05, rThumb: 0.9,
+    lG: leftHand.clone().add(V3(0.006, -0.012, 0)), lF: V3(1, 0, -0.4), lN: V3(0.2, 1, 0), lCurl: 0.45, lThumb: 0.15,
+  };
+  if (P.pump) P.hands.lOn = P.pump; // support hand rides the pump
+  P.arms = buildArms(M, rightHand, leftHand); P.arms.visible = false; // simple fallback arms if the rifleman model is missing
   g.add(P.arms);
   P.muzzle = muzzle; P.eject = eject; P.leftHand = leftHand;
   P.magHome = P.mag ? P.mag.position.clone() : null;
   P.slideHome = P.slide ? P.slide.position.clone() : null;
   P.pumpHome = P.pump ? P.pump.position.clone() : null;
-  g.traverse(o => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = false; o.frustumCulled = false; } });
+  const clipMats = new Map();
+  g.traverse(o => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = false; o.frustumCulled = false;
+    if (!P.pistol) { const ms = Array.isArray(o.material) ? o.material : [o.material]; o.material = ms.map(m => { if (!clipMats.has(m)) { const c = m.clone(); c.clippingPlanes = [VM_CLIP]; clipMats.set(m, c); } return clipMats.get(m); }); if (o.material.length === 1) o.material = o.material[0]; } } });
   return P;
 }
 
 export async function buildViewmodel(id, att) { return buildModel(id, att || {}); }
 
-// simple third-person rifle used by enemies (barrel along -Z, origin at grip)
+// third-person rifle carried by soldiers (barrel along -Z, origin at the trigger); low-detail version of the real model
 export async function buildThirdPersonRifle(kind = 'ak') {
-  const M = await gunMaterials(); const g = new THREE.Group();
-  if (kind === 'ak') {
-    g.add(rb(0.05, 0.07, 0.32, M.metal, 0, 0.03, -0.08), rb(0.055, 0.055, 0.22, M.wood, 0, 0.025, -0.36), cy(0.011, 0.3, M.metal, 0, 0.03, -0.6), rb(0.04, 0.08, 0.26, M.wood, 0, 0.0, 0.2));
-    const mag = curvedMag(M.metalWorn, 0.18, 0.024, 0.06, 0.6, 5); mag.position.set(0, 0.0, -0.12); g.add(mag);
-  } else {
+  const g = new THREE.Group();
+  try {
+    const gl = await loadModel(kind === 'ak' ? 'tp_ak' : 'tp_m4');
+    const m = gl.scene.clone(true); g.add(m);
+  } catch (e) {
+    const M = await gunMaterials();
     g.add(rb(0.05, 0.07, 0.32, M.metal, 0, 0.03, -0.08), rb(0.058, 0.06, 0.26, M.polymer, 0, 0.03, -0.36), cy(0.011, 0.25, M.metal, 0, 0.03, -0.6), rb(0.045, 0.085, 0.2, M.polymer, 0, 0.0, 0.2));
-    const mag = curvedMag(M.metal, 0.16, 0.022, 0.055, 0.3, 4); mag.position.set(0, 0.0, -0.1); g.add(mag);
   }
-  g.add(rb(0.03, 0.1, 0.04, M.polymer, 0, -0.05, 0.02));
-  const muzzle = new THREE.Object3D(); muzzle.position.set(0, 0.03, -0.76); g.add(muzzle);
+  const muzzle = new THREE.Object3D(); muzzle.position.set(0, 0.035, kind === 'ak' ? -0.515 : -0.533); muzzle.name = 'muzzle'; g.add(muzzle);
   g.userData.muzzle = muzzle;
   g.traverse(o => { if (o.isMesh) { o.castShadow = true; } });
   return g;

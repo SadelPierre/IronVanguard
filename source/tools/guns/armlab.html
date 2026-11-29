@@ -1,0 +1,70 @@
+<!doctype html><html><body style="margin:0;background:#888">
+<script type="importmap">{"imports":{"three":"./three/build/three.module.js","three/addons/":"./three/examples/jsm/","three/examples/":"./three/examples/"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
+window.THREE = THREE;
+const gl = new GLTFLoader(); gl.setMeshoptDecoder(MeshoptDecoder);
+const loadG = n => new Promise((r, j) => gl.load(n, r, undefined, j));
+const R = new THREE.WebGLRenderer({ antialias: true }); R.setSize(960, 540); document.body.appendChild(R.domElement);
+const pm = new THREE.PMREMGenerator(R); const env = pm.fromScene(new RoomEnvironment(), 0.04).texture;
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0xb8a888); scene.environment = env;
+scene.add(new THREE.HemisphereLight(0xffffff, 0x554433, 1.0)); const dl = new THREE.DirectionalLight(0xffffff, 2.2); dl.position.set(1, 2, 1); scene.add(dl);
+const cam = new THREE.PerspectiveCamera(55, 960 / 540, 0.01, 10);
+window.R = R; window.scene = scene; window.cam = cam;
+const ARM = /^mixamorig(Left|Right)(ForeArm|Hand.*)$|^mixamorig(Left|Right)Arm$/;
+window.setup = async (gunFile) => {
+  const ch = await loadG('tactical.glb'); const gun = await loadG(gunFile);
+  const rig = SkeletonUtils.clone(ch.scene); window.rig = rig;
+  rig.traverse(o => { if (o.isSkinnedMesh) {
+    const g = o.geometry, si = g.attributes.skinIndex, sw = g.attributes.skinWeight, bones = o.skeleton.bones;
+    const keep = new Uint8Array(si.count);
+    for (let i = 0; i < si.count; i++) { let best = 0, bw = -1; for (let k = 0; k < 4; k++) { const w = sw.getComponent(i, k); if (w > bw) { bw = w; best = si.getComponent(i, k); } } keep[i] = ARM.test(bones[best].name) ? 1 : 0; }
+    const idx = g.index.array, out = []; for (let t = 0; t < idx.length; t += 3) if (keep[idx[t]] && keep[idx[t + 1]] && keep[idx[t + 2]]) out.push(idx[t], idx[t + 1], idx[t + 2]);
+    const ng = g.clone(); ng.setIndex(out); o.geometry = ng; o.frustumCulled = false; o.visible = out.length > 0;
+  } });
+  scene.add(rig); window.gun = gun.scene; scene.add(gun.scene);
+  const B = {}; rig.traverse(b => { if (b.isBone) B[b.name.replace('mixamorig', '')] = b; }); window.B = B;
+  rig.updateMatrixWorld(true);
+  // bind lengths
+  const wp = o => o.getWorldPosition(new THREE.Vector3());
+  window.LEN = { R: [wp(B.RightArm).distanceTo(wp(B.RightForeArm)), wp(B.RightForeArm).distanceTo(wp(B.RightHand))], L: [wp(B.LeftArm).distanceTo(wp(B.LeftForeArm)), wp(B.LeftForeArm).distanceTo(wp(B.LeftHand))] };
+  // bind world quats of arm bones (T-pose)
+  window.BINDQ = {}; for (const n of ['RightArm', 'RightForeArm', 'RightHand', 'LeftArm', 'LeftForeArm', 'LeftHand']) BINDQ[n] = B[n].getWorldQuaternion(new THREE.Quaternion());
+  window.ready2 = true; return LEN;
+};
+window.GLTFL = class { constructor(){ return gl; } };
+window.loadG = loadG;
+window.pose = async (gunFile, cfg) => {
+  const { FPArms } = await import('./fparms.js');
+  if (!window.FA) { const ch = await loadG(window.ARMS || 'swat.glb'); window.FA = new FPArms(ch); scene.add(FA.root);  }
+  if (window.GUN) scene.remove(window.GUN);
+  const g = (await loadG(gunFile)).scene; window.GUN = new THREE.Group(); GUN.add(g); scene.add(GUN);
+  GUN.position.fromArray(cfg.gunPos); GUN.updateMatrixWorld(true);
+  const V = a => new THREE.Vector3().fromArray(a);
+  const toW = a => V(a).applyMatrix4(GUN.matrixWorld);
+  const dirW = a => V(a).transformDirection(GUN.matrixWorld);
+  FA.root.position.set(0, -1.45, 0.25); FA.root.rotation.y = Math.PI; FA.root.updateMatrixWorld(true);
+  FA.side.Right.trigger = true;
+  FA.solve('Right', V(cfg.rS), toW(cfg.rG), dirW(cfg.rF), dirW(cfg.rP), V(cfg.rPole), cfg.rCurl ?? 1.2, cfg.rThumb ?? 0.6);
+  if (cfg.lG) FA.solve('Left', V(cfg.lS), toW(cfg.lG), dirW(cfg.lF), dirW(cfg.lP), V(cfg.lPole), cfg.lCurl ?? 1.0, cfg.lThumb ?? 0.4);
+  { const wp=n=>FA.B[n].getWorldPosition(new THREE.Vector3()); const out={};
+    for (const sd of ['Right','Left']) { const h=wp(sd+'Hand'); out[sd]={idx:[1,2].map(k=>{const a=wp(sd+'HandIndex'+k), b=wp(sd+'HandIndex'+(k+1)); return b.sub(a).normalize().toArray().map(x=>+x.toFixed(2));}), mid:[1,2].map(k=>{const a=wp(sd+'HandMiddle'+k), b=wp(sd+'HandMiddle'+(k+1)); return b.sub(a).normalize().toArray().map(x=>+x.toFixed(2));}), hand:h.toArray().map(x=>+x.toFixed(3)), fing:wp(sd+'HandMiddle1').sub(h).normalize().toArray().map(x=>+x.toFixed(2)), thumb:wp(sd+'HandThumb2').sub(h).normalize().toArray().map(x=>+x.toFixed(2)), fore:wp(sd+'ForeArm').toArray().map(x=>+x.toFixed(3)), arm:wp(sd+'Arm').toArray().map(x=>+x.toFixed(3))}; }
+    window.DBG = out; }
+  if (cfg.view) { const c2 = new THREE.PerspectiveCamera(40, 960/540, 0.01, 20); c2.position.fromArray(cfg.view); c2.lookAt(...(cfg.look || [0.05, -0.25, -0.3])); R.render(scene, c2); } else R.render(scene, cam);
+  return true;
+};
+window.dbg = async () => { const { FPArms } = await import('./fparms.js'); const ch = await loadG('tactical.glb'); const fa = new FPArms(ch); const out=[]; fa.root.traverse(o=>{ if(o.isMesh) out.push([o.name, o.visible, o.material.name, !!o.material.map, o.material.map && o.material.map.image && o.material.map.image.width, o.material.color.getHexString(), o.material.type, o.geometry.index.count]); }); return out; };
+window.dbg2 = async () => { const { FPArms } = await import('./fparms.js'); const ch = await loadG('tactical.glb'); 
+  const full = ch.scene; scene.add(full); full.position.set(-0.6,-1.0,-2.6);
+  const fa = new FPArms(ch); scene.add(fa.root); fa.root.position.set(0.6,-1.0,-2.6);
+  const hist = {}; full.traverse(o=>{ if(!o.isSkinnedMesh) return; const si=o.geometry.attributes.skinIndex, sw=o.geometry.attributes.skinWeight; const h={}; for(let i=0;i<si.count;i++){ let best=0,bw=-1; for(let k=0;k<4;k++){const w=sw.getComponent(i,k); if(w>bw){bw=w;best=si.getComponent(i,k);}} const n=o.skeleton.bones[best].name; h[n]=(h[n]||0)+1;} hist[o.name]=Object.entries(h).sort((a,b)=>b[1]-a[1]).slice(0,8); });
+  cam.position.set(0,0,0); cam.lookAt(0,-0.2,-2.6); R.render(scene,cam); return hist; };
+window.dbg3 = async () => { const ch = await loadG('tactical.glb'); const r = ch.scene; r.updateMatrixWorld(true); const B={}; r.traverse(b=>{if(b.isBone)B[b.name.replace('mixamorig','')]=b;}); const wp=n=>B[n].getWorldPosition(new THREE.Vector3()); const o={};
+ for (const s of ['Right','Left']) { const h=wp(s+'Hand'); o[s]={fing:wp(s+'HandMiddle1').sub(h).normalize().toArray().map(x=>+x.toFixed(2)), thumb:wp(s+'HandThumb2').sub(h).normalize().toArray().map(x=>+x.toFixed(2)), index:wp(s+'HandIndex1').sub(h).toArray().map(x=>+x.toFixed(3)), pinky:wp(s+'HandPinky1').sub(h).toArray().map(x=>+x.toFixed(3)), mid3: wp(s+'HandMiddle3').sub(wp(s+'HandMiddle1')).normalize().toArray().map(x=>+x.toFixed(2)) }; }
+ return o; };
+window.ready = true;
+</script></body></html>

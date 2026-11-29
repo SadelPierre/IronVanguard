@@ -10,6 +10,13 @@ A Call of Duty–style first-person shooter that runs in your browser. Everythin
 
 You don't need to install anything or run a web server. Keep the `assets` folder next to `index.html`.
 
+## What's new (soldiers and guns update)
+- **New soldiers:** Your squad now wears a realistic ACU combat uniform with helmet, headset and glasses. Enemies are a mix of the armoured soldier and a plate-carrier operator whose uniform is re-dyed in each mission's camo (woodland, desert, urban or night).
+- **Real gun models:** The M4A1, AK-47, MP5, M870 and D50 Magnum are detailed models with real textures, a working magazine, pump and slide, and proper iron sights (flip-up sights on the M4). Enemy soldiers carry the same AK and M4.
+- **Real arms:** Your first-person arms are a gloved soldier's arms that actually grip each gun: right hand on the pistol grip, left hand on the handguard or pump, both hands on a pistol. Sleeves match the mission camo.
+- **Aiming:** While aiming down sights, the stock tucks out of view so you see the sights, not the butt of the gun.
+- The M249 and sniper rifle keep their previous models for now.
+
 ## What's new (graphics and fixes update)
 - **Respawn fix:** Mission layouts are now identical on every load, so checkpoints never put you inside a shipping container. Loading a save always checks for free space, and if you ever get wedged in geometry the game moves you to the nearest open spot.
 - **Enemies:** Soldiers now face and walk the way they're moving. They backpedal and strafe with their legs, and their arms hold the rifle in front of them. They wear mission-specific camo: woodland, desert, urban or night.

@@ -1,0 +1,122 @@
+<!doctype html><html><body style="margin:0;background:#888">
+<script type="importmap">{"imports":{"three":"./three/build/three.module.js","three/addons/":"./three/examples/jsm/"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
+window.THREE=THREE;
+const fbx=new FBXLoader(), gl=new GLTFLoader();
+const loadF=n=>new Promise((r,j)=>fbx.load(encodeURI(n),r,undefined,j));
+const loadG=n=>new Promise((r,j)=>gl.load(encodeURI(n),r,undefined,j));
+const imgOf=t=>t&&t.image;
+async function waitImg(t){ if(!t) return; for(let i=0;i<400;i++){ const im=t.image; if(im && (im.width>0) && im.complete!==false) return; await new Promise(r=>setTimeout(r,50)); } console.error('texture never loaded', t.name); }
+function canvasOf(img,size){ const c=document.createElement('canvas'); c.width=c.height=size; const x=c.getContext('2d'); x.drawImage(img,0,0,size,size); return c; }
+function texFrom(canvas,srgb){ const t=new THREE.CanvasTexture(canvas); t.colorSpace=srgb?THREE.SRGBColorSpace:THREE.NoColorSpace; t.flipY=false; return t; }
+// Phong (Mixamo) -> Standard. spec map -> roughness (G channel).
+async function toStd(m, size){
+  for (const k of ['map','normalMap','specularMap']) await waitImg(m[k]);
+  const flip = m.map ? m.map.flipY : true;
+  const mk=(img,srgb)=>{ const c=canvasOf(img,size); if(flip){ /* keep orientation: three FBX textures flipY=true, glTF expects flipY=false -> flip pixels */ const c2=document.createElement('canvas'); c2.width=c2.height=size; const x=c2.getContext('2d'); x.translate(0,size); x.scale(1,-1); x.drawImage(c,0,0); return texFrom(c2,srgb);} return texFrom(c,srgb); };
+  const s=new THREE.MeshStandardMaterial({ name:m.name, color:0xffffff, metalness:0, roughness:1 });
+  if (m.map) s.map=mk(m.map.image,true);
+  if (m.normalMap) s.normalMap=mk(m.normalMap.image,false);
+  if (m.specularMap){
+    const c=canvasOf(m.specularMap.image,size/2); const x=c.getContext('2d'); const d=x.getImageData(0,0,c.width,c.height); const p=d.data;
+    for(let i=0;i<p.length;i+=4){ const sp=(p[i]+p[i+1]+p[i+2])/765; const r=Math.min(0.95,Math.max(0.3,1.0-sp*1.1)); p[i]=255; p[i+1]=r*255; p[i+2]=0; p[i+3]=255; }
+    x.putImageData(d,0,0);
+    let cc=c; if(flip){ cc=document.createElement('canvas'); cc.width=cc.height=c.width; const y=cc.getContext('2d'); y.translate(0,c.width); y.scale(1,-1); y.drawImage(c,0,0);} 
+    s.roughnessMap=texFrom(cc,false); s.roughness=1;
+  } else s.roughness=0.8;
+  return s;
+}
+// unify duplicate bone trees onto the main mesh's skeleton
+function unify(root){
+  const sk=[]; root.traverse(o=>{ if(o.isSkinnedMesh) sk.push(o); });
+  sk.sort((a,b)=>b.skeleton.bones.length-a.skeleton.bones.length || b.geometry.attributes.position.count-a.geometry.attributes.position.count);
+  const main=sk[0]; const canon={}; for(const b of main.skeleton.bones) canon[b.name]=b;
+  // canonical bones may be missing some (e.g. eyes) used by other meshes: add from others if not present
+  for(const m of sk.slice(1)){
+    const bones=m.skeleton.bones.map(b=>canon[b.name]||b);
+    m.bind(new THREE.Skeleton(bones, m.skeleton.boneInverses), m.bindMatrix);
+  }
+  const keep=new Set(); for(const m of sk) for(const b of m.skeleton.bones) keep.add(b);
+  const all=[]; root.traverse(o=>{ if(o.isBone) all.push(o); });
+  const hasKeep=o=>{ let k=false; o.traverse(x=>{ if(keep.has(x)) k=true; }); return k; };
+  let removed=0; for(const b of all){ if(!keep.has(b) && b.parent && !hasKeep(b)){ b.parent.remove(b); removed++; } }
+  return {main, removed, meshes:sk.map(m=>m.name)};
+}
+async function exportGLB(obj){ const ex=new GLTFExporter(); const buf=await ex.parseAsync(obj,{binary:true, onlyVisible:true}); const u=new Uint8Array(buf); let s=''; for(let i=0;i<u.length;i+=0x8000) s+=String.fromCharCode.apply(null,u.subarray(i,i+0x8000)); return btoa(s); }
+function wrap(fbxRoot){ fbxRoot.animations=[]; const w=new THREE.Group(); w.name='Character'; w.scale.setScalar(0.01); w.add(fbxRoot); w.updateMatrixWorld(true); return w; }
+
+window.doFbx=async(file,size)=>{
+  const o=await loadF(file); o.updateMatrixWorld(true);
+  const u=unify(o);
+  const ms=new Map(); const meshes=[]; o.traverse(x=>{ if(x.isMesh) meshes.push(x); });
+  for(const x of meshes){ const arr=Array.isArray(x.material)?x.material:[x.material]; const out=[]; for(const m of arr){ if(!ms.has(m)) ms.set(m, await toStd(m,size)); out.push(ms.get(m)); } x.material=Array.isArray(x.material)?out:out[0]; }
+  // drop unused groups if all material slots identical
+  const w=wrap(o);
+  let bones=0; o.traverse(b=>{ if(b.isBone) bones++; });
+  const tri=meshes.reduce((s,m)=>s+(m.geometry.index?m.geometry.index.count/3:m.geometry.attributes.position.count/3),0);
+  window._last=w;
+  return { glb: await exportGLB(w), info:{removed:u.removed, bones, meshes:u.meshes, tri, mats:[...ms.values()].map(m=>m.name)} };
+};
+
+// Rig the unrigged Sketchfab model by transferring skin weights from a rigged reference (in T-pose).
+window.doTransfer=async(refFile, gltfFile, size)=>{
+  const ref=await loadF(refFile); ref.updateMatrixWorld(true); const u=unify(ref); const main=u.main;
+  // reference point cloud in world space, with canonical skin indices
+  const refMeshes=[]; ref.traverse(x=>{ if(x.isSkinnedMesh) refMeshes.push(x); });
+  const canonIdx=new Map(main.skeleton.bones.map((b,i)=>[b,i]));
+  const P=[], SI=[], SW=[];
+  const v=new THREE.Vector3();
+  for(const m of refMeshes){ const pa=m.geometry.attributes.position, si=m.geometry.attributes.skinIndex, sw=m.geometry.attributes.skinWeight;
+    for(let i=0;i<pa.count;i++){ v.fromBufferAttribute(pa,i).applyMatrix4(m.matrixWorld); P.push(v.x,v.y,v.z);
+      for(let k=0;k<4;k++){ const b=m.skeleton.bones[si.getComponent(i,k)]; let ci=canonIdx.get(b); if(ci===undefined){ ci=main.skeleton.bones.findIndex(x=>x.name===b.name); } SI.push(ci<0?0:ci); SW.push(sw.getComponent(i,k)); } } }
+  const refBB=new THREE.Box3(); for(const m of refMeshes) refBB.expandByObject(m);
+  const g=await loadG(gltfFile); const src=g.scene; src.updateMatrixWorld(true);
+  const srcBB=new THREE.Box3().setFromObject(src);
+  const rs=refBB.getSize(new THREE.Vector3()), ss=srcBB.getSize(new THREE.Vector3());
+  const sc=new THREE.Vector3(rs.x/ss.x, rs.y/ss.y, (rs.x/ss.x+rs.y/ss.y)/2);
+  const rc=refBB.getCenter(new THREE.Vector3()), sc0=srcBB.getCenter(new THREE.Vector3());
+  const N=P.length/3; const Pf=new Float32Array(P);
+  // grid
+  const cell=4; const grid=new Map(); const key=(x,y,z)=>((Math.floor(x/cell)+500)*1000+(Math.floor(y/cell)+500))*1000+(Math.floor(z/cell)+500);
+  for(let i=0;i<N;i++){ const k=key(Pf[i*3],Pf[i*3+1],Pf[i*3+2]); let a=grid.get(k); if(!a) grid.set(k,a=[]); a.push(i); }
+  const near=(x,y,z,K)=>{ let r=1, best=[]; while(best.length<K && r<12){ best=[]; const cx=Math.floor(x/cell),cy=Math.floor(y/cell),cz=Math.floor(z/cell);
+      for(let i=-r;i<=r;i++)for(let j=-r;j<=r;j++)for(let l=-r;l<=r;l++){ const a=grid.get(((cx+i+500)*1000+(cy+j+500))*1000+(cz+l+500)); if(a) for(const id of a){ const dx=Pf[id*3]-x,dy=Pf[id*3+1]-y,dz=Pf[id*3+2]-z; best.push([dx*dx+dy*dy+dz*dz,id]); } }
+      r++; }
+    best.sort((a,b)=>a[0]-b[0]); return best.slice(0,K); };
+  const out=new THREE.Group(); out.name='tactical';
+  const inv=main.matrixWorld.clone().invert();
+  const meshes=[]; src.traverse(x=>{ if(x.isMesh) meshes.push(x); });
+  let total=0;
+  for(const m of meshes){
+    const geo=m.geometry.clone(); geo.applyMatrix4(m.matrixWorld);
+    const pa=geo.attributes.position; const n=pa.count; total+=n;
+    for(let i=0;i<n;i++){ v.fromBufferAttribute(pa,i).sub(sc0).multiply(sc).add(rc); pa.setXYZ(i,v.x,v.y,v.z); }
+    geo.computeBoundingBox();
+    const si=new Uint16Array(n*4), sw=new Float32Array(n*4);
+    for(let i=0;i<n;i++){
+      const nb=near(pa.getX(i),pa.getY(i),pa.getZ(i),6); const acc=new Map();
+      for(const [d2,id] of nb){ const w0=1/(Math.sqrt(d2)+0.5); for(let k=0;k<4;k++){ const b=SI[id*4+k], w=SW[id*4+k]*w0; if(w>0) acc.set(b,(acc.get(b)||0)+w); } }
+      const top=[...acc.entries()].sort((a,b)=>b[1]-a[1]).slice(0,4); const s=top.reduce((t,e)=>t+e[1],0)||1;
+      for(let k=0;k<4;k++){ si[i*4+k]=top[k]?top[k][0]:0; sw[i*4+k]=top[k]?top[k][1]/s:0; }
+    }
+    geo.applyMatrix4(inv); // into ref main-mesh local space
+    geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(si,4)); geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(sw,4));
+    const mat=m.material.clone();
+    // shrink textures
+    for(const k of ['map','normalMap','roughnessMap','metalnessMap']){ const t=mat[k]; if(t&&t.image){ const c=canvasOf(t.image, Math.min(size, t.image.width)); const nt=texFrom(c, k==='map'); nt.flipY=t.flipY; mat[k]=nt; } }
+    mat.specularIntensityMap=null; mat.specularColorMap=null;
+    const sm=new THREE.SkinnedMesh(geo, new THREE.MeshStandardMaterial({name:mat.name, map:mat.map, normalMap:mat.normalMap, roughnessMap:mat.roughnessMap, metalnessMap:mat.metalnessMap, roughness:mat.roughness, metalness:mat.metalness, transparent:mat.transparent, alphaTest:mat.alphaTest, side:mat.side}));
+    sm.name='tac_'+m.material.name;
+    main.parent.add(sm); sm.position.copy(main.position); sm.quaternion.copy(main.quaternion); sm.scale.copy(main.scale);
+    sm.bind(main.skeleton, main.bindMatrix);
+  }
+  for(const m of refMeshes) m.parent.remove(m);
+  const w=wrap(ref); window._last=w;
+  return { glb: await exportGLB(w), info:{verts:total, refN:N, scale:sc.toArray()} };
+};
+window.ready=true;
+</script></body></html>

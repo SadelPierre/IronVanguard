@@ -116,23 +116,26 @@ function camoMaterial(src, scheme, scale) {
   return m;
 }
 
-let template = null;
+const templates = {};
+// Three soldier models share the Mixamo skeleton: the armoured "Soldier" (camo re-skinned per mission),
+// the "swat" operator (fabric re-dyed per mission) for enemies, and the ACU "tactical" rifleman for the squad.
+const ANIM_FILE = { Soldier: 'anim/soldier_anims.bin', tactical: 'anim/tactical_anims.bin', swat: 'anim/swat_anims.bin' };
 
 // ---- Mixamo rifle animations (retargeted offline onto the soldier rig, see tools/retarget/) ----
 // Each clip is split into a lower-body (hips + legs) and an upper-body layer so the soldier can
 // walk with his legs while his arms aim, reload or flinch.
 const LOWER = /Hips|UpLeg|Leg$|Foot|ToeBase/;
-let rifleClips = null;
-function loadRifleClips() {
-  if (rifleClips !== null) return rifleClips;
-  rifleClips = false;
-  const b64 = window.__A?.['anim/soldier_anims.bin']; if (!b64) return false;
+const clipCache = {};
+function loadRifleClips(key = 'Soldier') {
+  if (key in clipCache) return clipCache[key];
+  clipCache[key] = false;
+  const b64 = window.__A?.[ANIM_FILE[key] || ANIM_FILE.Soldier]; if (!b64) return false;
   const bin = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
   const jl = new DataView(bin.buffer).getUint32(0, true);
   const meta = JSON.parse(new TextDecoder().decode(bin.subarray(4, 4 + jl)));
   let off = 4 + jl; if (off % 2) off++;
   const I = new Int16Array(bin.buffer, off, (bin.byteLength - off) >> 1);
-  rifleClips = { hips: {} };
+  const rifleClips = clipCache[key] = { hips: {} };
   for (const c of meta.clips) {
     const times = Float32Array.from({ length: c.frames }, (_, i) => i / c.fps), dur = (c.frames - 1) / c.fps;
     const up = [], lo = [];
@@ -143,7 +146,7 @@ function loadRifleClips() {
       (LOWER.test(n) ? lo : up).push(tr);
       if (n === 'mixamorigHips') rifleClips.hips[c.name] = tr.createInterpolant();
     }
-    const hp = new Float32Array(c.frames * 3); for (let i = 0; i < hp.length; i++) hp[i] = I[c.hip + i] / 100;
+    const hp = new Float32Array(c.frames * 3); const hs = meta.hipScale || 100; for (let i = 0; i < hp.length; i++) hp[i] = I[c.hip + i] / hs;
     lo.push(new THREE.VectorKeyframeTrack('mixamorigHips.position', times, hp));
     rifleClips['U_' + c.name] = new THREE.AnimationClip('U_' + c.name, dur, up);
     rifleClips['L_' + c.name] = new THREE.AnimationClip('L_' + c.name, dur, lo);
@@ -152,8 +155,50 @@ function loadRifleClips() {
 }
 const _m4 = new THREE.Matrix4(), _q4 = new THREE.Quaternion(), ZERO = new THREE.Vector3();
 export async function loadSoldier() {
-  if (!template) template = await loadModel('Soldier');
-  return template;
+  for (const k of ['Soldier', 'tactical', 'swat']) if (!templates[k]) { try { templates[k] = await loadModel(k); } catch (e) { console.warn('soldier model', k, e); } }
+  return templates.Soldier;
+}
+// the Sketchfab rifleman ships with metallic factors on his fabric; make cloth read as cloth
+const clothMats = new Map();
+function clothMaterial(src) {
+  if (clothMats.has(src)) return clothMats.get(src);
+  const m = src.clone(); const glass = /eyewear/i.test(src.name);
+  m.metalness = glass ? 0.5 : 0; m.roughness = glass ? 0.25 : 0.88; m.envMapIntensity = 0.8; if (!glass) { m.roughnessMap = null; m.metalnessMap = null; m.color.setScalar(0.8); }
+  clothMats.set(src, m); return m;
+}
+// SWAT operator: the blue BDU fabric is re-dyed with the mission's camouflage; vest, gear and skin keep their texture.
+const dyeMats = new Map();
+export function dyeMaterial(src, scheme, clip = null) {
+  const key = src.uuid + scheme + (clip ? 'c' : '');
+  if (dyeMats.has(key)) return dyeMats.get(key);
+  const m = src.clone(); m.color.set(0xffffff); if (clip) m.clippingPlanes = [clip];
+  const P = CAMO[scheme].map(c => new THREE.Color(c));
+  m.onBeforeCompile = sh => {
+    Object.assign(sh.uniforms, { camoA: { value: P[0] }, camoB: { value: P[1] }, camoC: { value: P[2] } });
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vCamoP;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCamoP = position;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
+      varying vec3 vCamoP; uniform vec3 camoA, camoB, camoC;
+      float ch3(vec3 p){ p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+      float cn3(vec3 x){ vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(mix(ch3(i), ch3(i + vec3(1,0,0)), f.x), mix(ch3(i + vec3(0,1,0)), ch3(i + vec3(1,1,0)), f.x), f.y),
+                   mix(mix(ch3(i + vec3(0,0,1)), ch3(i + vec3(1,0,1)), f.x), mix(ch3(i + vec3(0,1,1)), ch3(i + vec3(1,1,1)), f.x), f.y), f.z); }
+      float cfbm(vec3 p){ return cn3(p) * 0.6 + cn3(p * 2.1 + 3.7) * 0.3 + cn3(p * 4.3 + 9.1) * 0.1; }`)
+      .replace('#include <map_fragment>', `#include <map_fragment>
+      {
+        vec3 t = diffuseColor.rgb;
+        float blue = smoothstep(0.015, 0.06, t.b - t.r) * smoothstep(0.02, 0.06, t.b);
+        vec3 q = vCamoP * 0.09;
+        float n1 = cfbm(q), n2 = cfbm(q * 1.6 + 11.0);
+        vec3 camo = mix(camoA, camoB, smoothstep(0.47, 0.53, n1));
+        camo = mix(camo, camoC, smoothstep(0.56, 0.6, n2));
+        float lum = dot(t, vec3(0.2126, 0.7152, 0.0722));
+        diffuseColor.rgb = mix(t, camo * clamp(lum / 0.22, 0.35, 1.2), blue);
+      }`);
+  };
+  m.customProgramCacheKey = () => 'dye-' + scheme;
+  dyeMats.set(key, m);
+  return m;
 }
 
 export class Enemy {
@@ -180,12 +225,16 @@ export class Enemy {
   }
 
   build(opts) {
-    const src = template;
+    const kind = this.kind = opts.model && templates[opts.model] ? opts.model
+      : this.hostage ? 'Soldier' : this.friendly ? (templates.tactical ? 'tactical' : 'Soldier') : this.mgr.pickEnemyModel();
+    const src = templates[kind];
     const m = this.model = SkeletonUtils.clone(src.scene);
     const scheme = this.hostage ? 'civilian' : camoFor(opts.tint);
     m.traverse(o => {
       if (o.isMesh) {
         o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false;
+        if (kind === 'tactical') { o.material = clothMaterial(o.material); return; }
+        if (kind === 'swat') { o.material = dyeMaterial(o.material, scheme); return; }
         if (o.name.includes('visor')) { o.material = o.material.clone(); o.material.color.set(this.friendly ? 0x334455 : 0x0c0d0e); o.material.roughness = 0.12; o.material.metalness = 0.9; }
         else {
           o.geometry.computeBoundingBox?.();
@@ -198,7 +247,7 @@ export class Enemy {
     this.mixer = new THREE.AnimationMixer(m);
     this.actions = {};
     for (const clip of src.animations) this.actions[clip.name] = this.mixer.clipAction(clip);
-    const RC = !this.hostage && loadRifleClips();
+    const RC = this.RC = !this.hostage && loadRifleClips(kind);
     this.rig = !!RC;
     if (this.rig) {
       this.acts = {};
@@ -260,7 +309,7 @@ export class Enemy {
   // The upper-body layer was authored on top of its own hip rotation. When the legs play a different
   // clip, re-aim the spine so the torso keeps the orientation the upper clip intended.
   fixUpperBody() {
-    const H = rifleClips.hips; let x = 0, y = 0, z = 0, w = 0, tw = 0;
+    const H = this.RC.hips; let x = 0, y = 0, z = 0, w = 0, tw = 0;
     for (const n in this.uw) {
       const wt = this.uw[n]; if (wt < 0.01 || !H[n]) continue;
       const r = H[n].evaluate(this.acts['U_' + n].time);
@@ -814,6 +863,8 @@ export class EnemyManager {
     this.weaponSound = { ak47: 'ak', m4a1: 'ar', mp5: 'smg', m249: 'lmg' }[weaponId] || 'ak';
     this.rifleTemplate = await buildThirdPersonRifle(weaponId === 'ak47' ? 'ak' : 'm4');
   }
+  // enemies alternate between the armoured soldier and the re-dyed operator so squads look mixed
+  pickEnemyModel() { this._mi = (this._mi || 0) + 1; return templates.swat && this._mi % 2 ? 'swat' : 'Soldier'; }
   spawn(opts) { const e = new Enemy(this, opts); this.list.push(e); if (e.friendly) (this.allies ||= []).push(e); return e; }
   get alive() { return this.list.filter(e => e.alive && !e.hostage && !e.friendly); }
   update(dt) { for (const e of this.list) e.update(dt); this.tactics(dt); }
