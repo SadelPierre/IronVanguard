@@ -437,8 +437,8 @@ export class Player {
         // slash: wind-up right/low -> sweep across to the left
         const a = THREE.MathUtils.smoothstep(r, 0.12, 0.42);
         const out = r < 0.12 ? r / 0.12 : r > 0.75 ? Math.max(0, 1 - (r - 0.75) / 0.25) : 1;
-        k.position.set(THREE.MathUtils.lerp(0.32, -0.12, a), THREE.MathUtils.lerp(-0.26, -0.12, a) - (1 - out) * 0.3, THREE.MathUtils.lerp(-0.32, -0.42, a));
-        k.rotation.set(-0.15 + a * 0.2, THREE.MathUtils.lerp(0.6, -0.9, a), THREE.MathUtils.lerp(-1.2, 0.6, a));
+        k.position.set(THREE.MathUtils.lerp(0.3, 0.0, a), THREE.MathUtils.lerp(-0.24, -0.12, a) - (1 - out) * 0.3, THREE.MathUtils.lerp(-0.42, -0.52, a));
+        k.rotation.set(-0.15 + a * 0.2, THREE.MathUtils.lerp(1.15, 0.6, a), THREE.MathUtils.lerp(-1.0, 0.3, a));
       } else this.knife.visible = false;
     }
     g.position.copy(pos); g.rotation.set(rx, ry, rz);
@@ -512,7 +512,20 @@ export class Player {
     const W = v => v.clone().applyMatrix4(g.matrixWorld), D = v => v.clone().transformDirection(g.matrixWorld);
     const sh = (x, y, z) => vm.localToWorld(new THREE.Vector3(x, y, z));
     const lG = H.lOn ? H.lG.clone().add(new THREE.Vector3(0, 0, H.lOn.position.z - (P.pumpHome ? P.pumpHome.z : 0))) : H.lG;
-    A.solve('Right', sh(0.22, -0.3, 0.12), W(H.rG), D(H.rF), D(H.rN), D(new THREE.Vector3(1, -1.2, 0.3)), H.rCurl, H.rThumb);
+    const k = this.knife;
+    if (k && k.visible) { // melee: the right hand lets go of the gun and holds the knife in a fist
+      k.updateMatrixWorld(true);
+      const KW = v => v.applyMatrix4(k.matrixWorld), KD = v => v.transformDirection(k.matrixWorld);
+      A.side.Right.trigger = false;
+      // fist around the handle: the hand continues the forearm, blade out of the thumb side
+      const h = KD(new THREE.Vector3(0, 0, -1)), grip = KW(new THREE.Vector3(0, 0, 0.035)), S = sh(0.3, -0.5, -0.05);
+      const f = grip.clone().sub(S); f.addScaledVector(h, -f.dot(h)).normalize();
+      const n = new THREE.Vector3().crossVectors(h, f);
+      A.solve('Right', S, grip, f, n, sh(1, -1, 0).sub(sh(0, 0, 0)), 1.3, 1.0);
+    } else {
+      A.side.Right.trigger = true;
+      A.solve('Right', sh(0.22, -0.3, 0.12), W(H.rG), D(H.rF), D(H.rN), D(new THREE.Vector3(1, -1.2, 0.3)), H.rCurl, H.rThumb);
+    }
     A.solve('Left', P.pistol ? sh(-0.14, -0.3, 0.0) : sh(-0.16, -0.3, -0.02), W(lG), D(H.lF), D(H.lN), D(new THREE.Vector3(-0.6, -1, 0.1)), H.lCurl, H.lThumb);
   }
 
@@ -525,11 +538,15 @@ export class Player {
     const tip = new THREE.Mesh(new THREE.ConeGeometry(0.0226, 0.05, 4), steel); tip.rotation.x = -Math.PI / 2; tip.rotation.y = Math.PI / 4; tip.scale.set(0.27, 1, 1); tip.position.z = -0.23;
     const guard = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.06, 0.012), dark); guard.position.z = -0.03;
     const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.016, 0.11, 10), dark); handle.rotation.x = Math.PI / 2; handle.position.z = 0.03;
-    const fist = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.08, 0.1), glove); fist.position.set(0.005, -0.005, 0.035);
-    const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.035, 0.35, 12), this.weapons[0].model.arms.children[0]?.material || glove); arm.rotation.x = Math.PI / 2; arm.position.set(0.02, -0.02, 0.24);
-    g.add(blade, tip, guard, handle, fist, arm);
+    // the knife is held by the real first-person right hand (poseArms); fallback fist only if the arms model failed
+    g.add(blade, tip, guard, handle);
+    if (!this.fpArms) {
+      const fist = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.08, 0.1), glove); fist.position.set(0.005, -0.005, 0.035);
+      const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.035, 0.35, 12), glove); arm.rotation.x = Math.PI / 2; arm.position.set(0.02, -0.02, 0.24);
+      g.add(fist, arm);
+    }
     g.traverse(o => { if (o.isMesh) o.frustumCulled = false; });
-    g.scale.setScalar(0.8);
+    g.scale.setScalar(1.0);
     g.visible = false;
     return g;
   }
