@@ -514,6 +514,7 @@ export class Enemy {
     const G = this.G, P = G.player, D = G.diff;
     this.stun = Math.max(0, this.stun - dt); this.flinch = Math.max(0, (this.flinch || 0) - dt);
     let desiredSpeed = 0, moveDir = null, wantAim = this.state === 'combat' || this.state === 'alert' ? 1 : 0;
+    this._lock = false; // set when the body is turned toward a target this frame (aim takes priority over walking direction)
     this.groundY = 0;
 
     if (this.hostage) { this.updateHostage(dt); return; }
@@ -545,7 +546,7 @@ export class Enemy {
       const pEye = P.eyePos(V()), dist = this.pos.distanceTo(P.pos);
       if (this.seesPlayer) {
         // face & aim at player
-        this.faceTo(P.pos, dt, 10);
+        this.aimAt(P.pos, dt, 10);
         const dy = pEye.y - 0.25 - (this.pos.y + 1.45);
         this.aimPitch = Math.atan2(dy, Math.hypot(P.pos.x - this.pos.x, P.pos.z - this.pos.z));
         // move: strafe / advance / hold
@@ -580,21 +581,21 @@ export class Enemy {
         if (this.grenadeCd <= 0 && since > 2 && since < 8 && this.lastSeen && this.pos.distanceTo(this.lastSeen) < 25 && this.pos.distanceTo(this.lastSeen) > 8) {
           this.grenadeCd = 18 + Math.random() * 15; this.throwGrenade(this.lastSeen);
         }
-        if (this.allyTarget) { this.faceTo(this.allyTarget.pos, dt, 8); wantAim = 1; this.suppressT -= dt; if (this.suppressT <= 0 && this.reloadT <= 0) { this.suppressT = 0.9 + Math.random() * 1.4; this.suppress(this.allyTarget.pos.clone().add(V(0, -0.4, 0))); if (this.mgr.tdm) { const t = this.allyTarget; for (let k = 0; k < 3; k++) if (Math.random() < this.G.diff.acc * 0.9) setTimeout(() => { if (t.alive && this.alive && !(this.stun > 0)) t.takeDamage(this.G.diff.dmg * 1.6, t.pos.clone().sub(this.pos).normalize(), { point: t.pos.clone().add(V(0, 1.3, 0)), force: 3 }); }, 120 + k * 110); } } }
+        if (this.allyTarget) { this.aimAt(this.allyTarget.pos, dt, 8); wantAim = 1; this.suppressT -= dt; if (this.suppressT <= 0 && this.reloadT <= 0) { this.suppressT = 0.9 + Math.random() * 1.4; this.suppress(this.allyTarget.pos.clone().add(V(0, -0.4, 0))); if (this.mgr.tdm && this.facingDot(this.allyTarget.pos) >= 0.8) { const t = this.allyTarget; for (let k = 0; k < 3; k++) if (Math.random() < this.G.diff.acc * 0.9) setTimeout(() => { if (t.alive && this.alive && !(this.stun > 0)) t.takeDamage(this.G.diff.dmg * 1.6, t.pos.clone().sub(this.pos).normalize(), { point: t.pos.clone().add(V(0, 1.3, 0)), force: 3 }); }, 120 + k * 110); } } }
         // suppressive fire at the player's last known position (keeps them pinned behind cover)
         if (this.lastSeen && since < 5 && since > 0.6 && this.role !== 'flank' && this.reloadT <= 0 && this.pos.distanceTo(this.lastSeen) < 45) {
           this.suppressT -= dt;
           if (this.suppressT <= 0) { this.suppressT = 1.6 + Math.random() * 2.2; this.suppress(this.lastSeen); }
-          this.faceTo(this.lastSeen, dt, 6); wantAim = 1;
+          this.aimAt(this.lastSeen, dt, 6); wantAim = 1;
           if (!this.holdPosition && this.role === 'rifle' && since < 3) { /* hold and suppress */ }
         }
         if (this.role === 'flank' && this.flankPos && !this.holdPosition) {
           if (this.pos.distanceTo(this.flankPos) > 1.5) { moveDir = this.followPath(this.flankPos, dt); desiredSpeed = 4.2; }
           else { this.role = 'rifle'; this.flankPos = null; this.lastSeen = P.pos.clone(); }
         } else if (this.lastSeen && !this.holdPosition && !(since < 3 && this.role === 'rifle' && this.pos.distanceTo(this.lastSeen) < 30 && Math.random() < 0.985)) {
-          if (this.pos.distanceTo(this.lastSeen) > 2.5) { moveDir = this.followPath(this.lastSeen, dt); desiredSpeed = since > 4 ? 3.2 : 2.2; this.faceTo(this.lastSeen, dt, 5); }
+          if (this.pos.distanceTo(this.lastSeen) > 2.5) { moveDir = this.followPath(this.lastSeen, dt); desiredSpeed = since > 4 ? 3.2 : 2.2; }
           else if (since > 12) { this.state = 'alert'; this.investigate = null; this.alertT = 8; }
-        } else if (this.lastSeen) this.faceTo(this.lastSeen, dt, 5);
+        } else if (this.lastSeen) this.aimAt(this.lastSeen, dt, 5);
       }
       if (this.coverTarget) {
         if (this.pos.distanceTo(this.coverTarget) > 0.8) { moveDir = this.followPath(this.coverTarget, dt); desiredSpeed = 3.5; }
@@ -603,6 +604,8 @@ export class Enemy {
     }
     if (this.stun > 0) { moveDir = null; this.yaw += Math.sin(G.time * 7) * dt; }
 
+    // never sprint backwards: while aiming at something, moving away from the facing direction is a slow walk
+    if (moveDir && this._lock) desiredSpeed = this.capBackSpeed(moveDir, desiredSpeed);
     // movement integration
     const sp = desiredSpeed * this.speedMul;
     const tv = moveDir ? moveDir.clone().multiplyScalar(sp) : V();
@@ -615,7 +618,7 @@ export class Enemy {
     }
     const res = G.world.collideCylinder(this.pos, 0.32, 1.7, this.vel, 0.4);
     this.pos.y = res.groundY; this.groundY = res.groundY;
-    if (moveDir && !(this.state === 'combat' && this.seesPlayer)) this.faceTo(this.pos.clone().add(moveDir), dt, 6);
+    if (moveDir && !this._lock) this.faceTo(this.pos.clone().add(moveDir), dt, 6);
     const hs = Math.hypot(this.vel.x, this.vel.z);
     this.setAnim(dt, hs);
     this.aimBlend += ((wantAim ? 1 : 0) - this.aimBlend) * Math.min(1, dt * 5);
@@ -671,6 +674,7 @@ export class Enemy {
     const G = this.G, P = G.player, D = G.diff;
     this.fireCd -= dt;
     if (this.fireCd > 0) return;
+    if (this.facingDot(P.pos) < 0.85) return; // only fire once the rifle is actually pointing at the player
     if (this.burst <= 0) { this.burst = 2 + ((Math.random() * 4) | 0); }
     this.burst--;
     if (--this.mag <= 0) { this.reloadT = 2.4 + Math.random() * 0.8; this.burst = 0; this.mgr.shout(this, 'reload'); audio.play('magOut', { pos: this.pos, vol: 0.6 }); }
@@ -704,10 +708,11 @@ export class Enemy {
 
   // fire a burst at a remembered position (misses into the player's cover)
   suppress(at) {
+    if (this.facingDot(at) < 0.8) return;
     const G = this.G, muzzle = this.muzzleWorld();
     const n = 2 + ((Math.random() * 3) | 0);
     for (let k = 0; k < n; k++) setTimeout(() => {
-      if (!this.alive || this.stun > 0) return;
+      if (!this.alive || this.stun > 0 || this.facingDot(at) < 0.75) return;
       const tgt = at.clone().add(V((Math.random() - 0.5) * 2, 0.6 + Math.random() * 1.2, (Math.random() - 0.5) * 2));
       const m = this.muzzleWorld(), dir = tgt.clone().sub(m).normalize();
       G.effects.muzzleWorld(m, dir, 0.8); audio.shot(this.mgr.weaponSound || 'ak', m, false);
@@ -730,6 +735,18 @@ export class Enemy {
     const v = V(d.x / t, (d.y + 0.5 * 20 * t * t * 0.5) / t, d.z / t);
     this.G.spawnGrenade('frag', from, v, false); this.mgr.shout(this, 'grenade');
     this.G.hud.grenadeWarning();
+  }
+
+  aimAt(p, dt, k) { this._lock = true; this.faceTo(p, dt, k); }
+  // how squarely the body (and rifle) faces a point: 1 = dead ahead, -1 = directly behind
+  facingDot(p) {
+    const dx = p.x - this.pos.x, dz = p.z - this.pos.z, l = Math.hypot(dx, dz);
+    if (l < 0.5) return 1;
+    return (-Math.sin(this.bodyYaw) * dx - Math.cos(this.bodyYaw) * dz) / l;
+  }
+  capBackSpeed(dir, speed) {
+    const c = -Math.sin(this.yaw) * dir.x - Math.cos(this.yaw) * dir.z;
+    return c < -0.2 ? Math.min(speed, 1.4) : c < 0.4 ? Math.min(speed, 2.0) : speed;
   }
 
   faceTo(p, dt, k) {
@@ -787,7 +804,7 @@ export class Enemy {
       this.faceTo(t.pos, dt, 8); this.aimBlend += (1 - this.aimBlend) * Math.min(1, dt * 6);
       this.aimPitch = Math.atan2(t.pos.y + 1.2 - (this.pos.y + 1.45), Math.hypot(t.pos.x - this.pos.x, t.pos.z - this.pos.z));
       this.fireCd -= dt;
-      if (this.fireCd <= 0) {
+      if (this.fireCd <= 0 && this.facingDot(t.pos) > 0.85) {
         if (this.burst <= 0) this.burst = 3 + ((Math.random() * 3) | 0);
         this.burst--; this.fireCd = this.burst > 0 ? 0.11 : 0.6 + Math.random() * 0.9;
         const m = this.muzzleWorld(), aim = t.pos.clone().add(V((Math.random() - 0.5) * 0.6, 1.1 + Math.random() * 0.5, (Math.random() - 0.5) * 0.6));
@@ -817,6 +834,7 @@ export class Enemy {
       const d = this.pos.distanceTo(goal);
       if (d > 2.5) { dir = d > 6 ? this.followPath(goal, dt) : this.steer(goal); speed = d > 10 ? 5 : 3; }
     }
+    if (dir && t) speed = this.capBackSpeed(dir, speed);
     if (dir) { this.vel.x += (dir.x * speed - this.vel.x) * Math.min(1, dt * 8); this.vel.z += (dir.z * speed - this.vel.z) * Math.min(1, dt * 8); }
     else { this.vel.x *= 0.8; this.vel.z *= 0.8; }
     this.pos.x += this.vel.x * dt; this.pos.z += this.vel.z * dt;
