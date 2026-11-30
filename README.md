@@ -10,6 +10,11 @@ A Call of Duty–style first-person shooter that runs in your browser. Everythin
 
 You don't need to install anything or run a web server. Keep the `assets` folder next to `index.html`.
 
+## What's new (vehicles update)
+- **Real vehicles:** the convoy is now a BTR-80A armoured carrier, Ural-4320 military trucks and a Land Cruiser technical with a roof-mounted machine gun. Wrecks around the maps are burnt-out or abandoned Urals and Land Cruisers.
+- **Aircraft:** Skyfall's plane is a detailed C-130 Hercules with spinning propellers, and Iron Dawn has a real UH-60 Black Hawk on the pad.
+- **Melee:** your gloved hand now holds the knife.
+
 ## What's new (soldiers and guns update)
 - **New soldiers:** Your squad now wears a realistic ACU combat uniform with helmet, headset and glasses. Enemies are a mix of the armoured soldier and a plate-carrier operator whose uniform is re-dyed in each mission's camo (woodland, desert, urban or night).
 - **Real gun models:** The M4A1, AK-47, MP5, M870 and D50 Magnum are detailed models with real textures, a working magazine, pump and slide, and proper iron sights (flip-up sights on the M4). Enemy soldiers carry the same AK and M4.

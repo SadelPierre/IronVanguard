@@ -435,9 +435,57 @@ const CAR_WIN = [[0.95, 1.0], [0.4, 1.36], [-0.82, 1.36], [-1.25, 1.0]];
 const TRUCK_CAB = [[1.4, 0.55], [3.0, 0.55], [3.05, 1.35], [2.9, 2.45], [1.4, 2.6]];
 const TRUCK_WIN = [[2.95, 1.6], [2.85, 2.35], [2.0, 2.4], [2.0, 1.6]];
 
+const rnd01 = (x, z) => { const t = Math.sin(x * 12.9898 + z * 78.233) * 43758.5453; return t - Math.floor(t); };
+// ------------------------------------------------------------------ real vehicle models (Sketchfab, CC BY / BY-NC)
+// veh_ural (Ural-4320 truck), veh_cruiser (Land Cruiser), veh_btr (BTR-80A), veh_heli (UH-60), veh_c130 (Hercules).
+// All face +Z (aircraft: nose +X), sit on y = 0, metres. Spinning parts are child groups named spin0..n.
+export const VEH = {};
+export async function preloadVehicles() {
+  await Promise.all(['ural', 'cruiser', 'btr', 'heli', 'c130'].map(async k => {
+    if (k in VEH) return; VEH[k] = null;
+    try { VEH[k] = (await loadModel('veh_' + k)).scene; } catch (e) { console.warn('vehicle model', k, e); }
+  }));
+}
+export function vehicleModel(k) {
+  const s = VEH[k]; if (!s) return null;
+  const m = s.clone(true); m.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+  return m;
+}
+// burnt (charred, keeps the texture detail) or weathered paint for wrecks
+const wreckMats = new Map();
+export function wreckMaterial(src, burnt = true) {
+  const key = src.uuid + (burnt ? 'b' : 'w'); if (wreckMats.has(key)) return wreckMats.get(key);
+  const m = src.clone();
+  if (burnt) { m.color.setRGB(0.17, 0.145, 0.13); m.roughness = 1; m.metalness = 0.25; m.roughnessMap = null; m.metalnessMap = null; m.emissive?.set(0); m.emissiveMap = null; }
+  else { m.color.multiplyScalar(0.82); m.roughness = Math.max(m.roughness, 0.75); }
+  m.transparent = false; m.opacity = 1;
+  wreckMats.set(key, m); return m;
+}
+export function charVehicle(obj, burnt = true) { obj.traverse(o => { if (o.isMesh) o.material = Array.isArray(o.material) ? o.material.map(mm => wreckMaterial(mm, burnt)) : wreckMaterial(o.material, burnt); }); }
+
 // A burnt-out car or flatbed truck. Colliders are sliced along the body so rotated wrecks stay tight.
 export function vehicleWreck(G, M, x, z, rotY = 0, truck = false, { burnt = true } = {}) {
   const W = G.world, g = new THREE.Group();
+  const mdl = vehicleModel(truck ? 'ural' : 'cruiser');
+  if (mdl) {
+    const L = truck ? 7.37 : 4.8, width = truck ? 2.9 : 2.0;
+    mdl.rotation.y = Math.PI / 2; // model length is along Z; this group's body runs along X
+    if (burnt) { charVehicle(mdl, true); mdl.position.y = -0.07; mdl.rotation.z = (rnd01(x, z) - 0.5) * 0.06; }
+    else charVehicle(mdl, false);
+    g.add(mdl);
+    g.rotation.y = rotY + Math.PI / 2; g.position.set(x, 0, z);
+    G.scene.add(g); g.updateMatrixWorld(true);
+    const ax = V(1, 0, 0).applyAxisAngle(V(0, 1, 0), g.rotation.y), side = V(0, 0, 1).applyAxisAngle(V(0, 1, 0), g.rotation.y);
+    const nS = Math.ceil(L / 0.9);
+    for (let i = 0; i < nS; i++) {
+      const a = -L / 2 + L * i / nS, b = -L / 2 + L * (i + 1) / nS, mid = (a + b) / 2;
+      const top = truck ? (mid > 2.1 ? 2.6 : 2.9) : (Math.abs(mid) < 1.1 ? 1.75 : 1.15);
+      const c = V(x, 0, z).addScaledVector(ax, mid);
+      const hx = Math.abs(ax.x) * (b - a) / 2 + Math.abs(side.x) * width / 2, hz = Math.abs(ax.z) * (b - a) / 2 + Math.abs(side.z) * width / 2;
+      W.addCollider(V(c.x - hx * 0.92, 0, c.z - hz * 0.92), V(c.x + hx * 0.92, top, c.z + hz * 0.92), 'metal');
+    }
+    return g;
+  }
   const width = truck ? 2.3 : 1.78, L = truck ? 6.2 : 4.45;
   if (!M._burnt) { M._burnt = M.rust.clone(); M._burnt.color.set(0x6b5a50); M._burnt.roughness = 1; }
   const body = burnt ? M._burnt : M.darkMetal;

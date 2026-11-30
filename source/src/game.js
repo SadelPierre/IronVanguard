@@ -1,4 +1,5 @@
 // Game controller: level lifecycle, combat resolution, grenades, objectives
+import { preloadVehicles } from './scenery.js';
 import * as THREE from 'three';
 import { World } from './world.js';
 import { Effects } from './effects.js';
@@ -51,6 +52,7 @@ export class Game {
     onProgress(0.3, 'Building ' + def.name);
     this._supplies = null;
     seedLevel(def.id);
+    await preloadVehicles();
     const L = await def.build(this, onProgress);
     for (const sp of this._supplies || []) this.pickups.add('supply', sp);
     this.level = { ...this.level, ...L };

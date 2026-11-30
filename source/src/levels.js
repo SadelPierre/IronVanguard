@@ -5,7 +5,7 @@ import { pbr, loadTexture } from './assets.js';
 import { setupEnvironment, terrain, building, wallOpen, containerMat, fbm } from './env.js';
 import { audio } from './audio.js';
 import { Skydive } from './skydive.js';
-import { ContainerYard, CONTAINER_COLORS, gantryCrane, quaySide, chainFence, roadPaint, addWetness, cargoShip, vehicleWreck, scatter } from './scenery.js';
+import { ContainerYard, CONTAINER_COLORS, gantryCrane, quaySide, chainFence, roadPaint, addWetness, cargoShip, vehicleWreck, scatter, vehicleModel, charVehicle } from './scenery.js';
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 
@@ -97,6 +97,21 @@ function table(G, M, x, z, w = 1.4, d = 0.8) {
 // Military vehicle facing local +Z. kind: 'apc' | 'truck' | 'technical'
 function convoyVehicle(G, kind) {
   const g = new THREE.Group();
+  const mdl = vehicleModel(kind === 'apc' ? 'btr' : kind === 'truck' ? 'ural' : 'cruiser');
+  if (mdl) {
+    g.add(mdl);
+    if (kind === 'technical') charVehicle(mdl, false); // dusty, weathered paint
+    if (kind === 'technical') { // roof-mounted heavy machine gun on the Land Cruiser
+      const dark = new THREE.MeshStandardMaterial({ color: 0x1b1c1a, roughness: 0.6, metalness: 0.6 });
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.07, 0.5, 8), dark); post.position.set(0, 2.05, -0.6); g.add(post);
+      const gun = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.05, 1.5, 8), dark); gun.rotation.x = Math.PI / 2; gun.position.set(0, 2.35, -0.25); g.add(gun);
+      const box = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.24, 0.6), dark); box.position.set(0, 2.33, -0.75); g.add(box);
+      const shield = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.45, 0.04), dark); shield.position.set(0, 2.45, -0.05); g.add(shield);
+    }
+    g.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+    G.scene.add(g);
+    return { g, kind, speed: 6, hp: kind === 'apc' ? 3 : 2, real: true };
+  }
   const paint = new THREE.MeshStandardMaterial({ color: kind === 'technical' ? 0xb8ab90 : 0x4d5440, roughness: 0.75, metalness: 0.25 });
   const dark = new THREE.MeshStandardMaterial({ color: 0x1b1c1a, roughness: 0.9 });
   const glass = new THREE.MeshStandardMaterial({ color: 0x1a2228, roughness: 0.15, metalness: 0.6 });
@@ -120,14 +135,23 @@ function convoyVehicle(G, kind) {
   return { g, kind, speed: 6, hp: kind === 'apc' ? 3 : 2 };
 }
 function burnVehicle(v) {
-  const burnt = new THREE.MeshStandardMaterial({ color: 0x1d1b19, roughness: 1 });
-  v.g.traverse(o => { if (o.isMesh) o.material = burnt; });
+  if (v.real) charVehicle(v.g, true);
+  else { const burnt = new THREE.MeshStandardMaterial({ color: 0x1d1b19, roughness: 1 }); v.g.traverse(o => { if (o.isMesh) o.material = burnt; }); }
   v.g.rotation.z = (Math.random() - 0.5) * 0.12;
 }
 
 // Four-engine cargo plane, nose toward local +X. Returns engine positions (local) and propellers.
 function cargoPlane(G) {
   const g = new THREE.Group();
+  const mdl = vehicleModel('c130');
+  if (mdl) {
+    g.add(mdl);
+    const props = [], engines = [];
+    mdl.traverse(o => { if (/^spin\d/.test(o.name)) { props.push(o); engines.push(V(3.4, o.position.y, o.position.z)); } });
+    for (const z of [-20, 20]) { const l = new THREE.Mesh(new THREE.SphereGeometry(0.15), new THREE.MeshBasicMaterial({ color: z < 0 ? 0xff2020 : 0x20ff40 })); l.position.set(1.2, 6.4, z * 0.99); g.add(l); }
+    G.scene.add(g);
+    return { g, engines, props };
+  }
   const grey = new THREE.MeshStandardMaterial({ color: 0x6b7075, roughness: 0.55, metalness: 0.5 });
   const dark = new THREE.MeshStandardMaterial({ color: 0x222426, roughness: 0.7, metalness: 0.4 });
   const glass = new THREE.MeshStandardMaterial({ color: 0x0e1418, roughness: 0.1, metalness: 0.8, emissive: 0x6a8aa0, emissiveIntensity: 0.25 });
@@ -155,6 +179,8 @@ function cargoPlane(G) {
 
 function helicopter(G) {
   const g = new THREE.Group();
+  const mdl = vehicleModel('heli');
+  if (mdl) { g.add(mdl); const r = mdl.getObjectByName('spin0'); if (r) r.rotation.y = 0.4; g.userData.rotor = r; G.scene.add(g); return g; }
   const paint = new THREE.MeshStandardMaterial({ color: 0x2b2f2a, roughness: 0.6, metalness: 0.4 });
   const glass = new THREE.MeshStandardMaterial({ color: 0x111a20, roughness: 0.1, metalness: 0.8 });
   const body = new THREE.Mesh(new THREE.SphereGeometry(1.4, 20, 14), paint); body.scale.set(1.9, 1, 1); body.position.set(0, 1.6, 0); g.add(body);
@@ -1207,7 +1233,7 @@ export const LEVELS = [
         for (const v of [truck1, truck2]) { const p = v.g.position; for (const dz of [-3.5, 4.5]) for (const dx of [-2, 2]) pts.push([p.x + dx, p.z + dz]); }
         pts.push([lead.g.position.x + 6, -3], [tech.g.position.x - 3, 6]);
         for (const [x, z] of pts) { const e = enemy(G, x, z, { zone: 'escort', state: 'combat' }); e.lastSeen = G.player.pos.clone(); e.lastSeenT = G.time; e.awareness = 1; }
-        const gun = enemy(G, tech.g.position.x - 0.8, 1.5, { zone: 'escort', y: 1.3, hold: true, state: 'combat', yaw: Math.PI }); gun.lastSeen = G.player.pos.clone(); gun.awareness = 1; tech.gunner = gun;
+        const gun = enemy(G, tech.g.position.x - 0.9, 1.5, { zone: 'escort', y: tech.real ? 1.86 : 1.3, hold: true, state: 'combat', yaw: Math.PI }); gun.lastSeen = G.player.pos.clone(); gun.awareness = 1; tech.gunner = gun;
       };
       const detonate = () => {
         if (detonated) return; detonated = true; iedMesh.visible = false;
@@ -1448,7 +1474,7 @@ export const LEVELS = [
       // helipad with Kessler's helicopter
       W.box(22, 0.01, -30, 12, 0.04, 12, M.asphalt, { collide: false });
       roadPaint(G, [[19, -27, 19, -33, 0.4], [25, -27, 25, -33, 0.4], [19, -30, 25, -30, 0.4]], 0xf0f0e8);
-      const heli = helicopter(G); heli.position.set(22, 0, -30); heli.rotation.y = -0.6; W.addCollider(V(19.5, 0, -32.5), V(24.5, 2.8, -27.5), 'metal');
+      const heli = helicopter(G); heli.position.set(22, 0, -30); heli.rotation.y = -0.6; heli.updateMatrixWorld(true); for (let i = 0; i < 6; i++) { const lx = -8.5 + i * 2.6; const c = V(lx, 0, 0).applyMatrix4(heli.matrixWorld); const h = i > 2 ? 2.9 : 1.6, r = i > 2 ? 1.3 : 0.5; W.addCollider(V(c.x - r, 0, c.z - r), V(c.x + r, h, c.z + r), 'metal'); }
       // courtyard cover
       sandbagWall(W, M, -12, 10, 4); sandbagWall(W, M, 12, 6, 4); sandbagWall(W, M, -20, -8, 3.5, false); sandbagWall(W, M, 18, -6, 3.5, false); sandbagWall(W, M, 0, -6, 5);
       vehicleWreck(G, M, -22, 12, 0.5, true, { burnt: false }); vehicleWreck(G, M, 24, 14, -1.2, false, { burnt: false });
